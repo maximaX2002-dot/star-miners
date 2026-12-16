@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090d1c" />
+  <title>STAR MINERS</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#home"><span class="brand-mark">✦</span><span>STAR <b>MINERS</b></span></a>
+      <div class="balance"><small>ТВОЙ БАЛАНС</small><strong>⭐ <span id="balance">1 000.000000</span></strong></div>
+    </header>
+    <nav class="tabs" aria-label="Разделы игры">
+      <button class="tab active" data-tab="home">⌂ <span>Главная</span></button>
+      <button class="tab" data-tab="map">▦ <span>Карта</span></button>
+      <button class="tab" data-tab="shop">✧ <span>Магазин</span></button>
+      <button class="tab" data-tab="inventory">▤ <span>Инвентарь</span></button>
+      <button class="tab" data-tab="pool">◉ <span>Пул</span></button>
+    </nav>
+
+    <main>
+      <section class="page active" id="page-home">
+        <div class="hero panel">
+          <div><p class="eyebrow">КОСМИЧЕСКАЯ ЭКОНОМИКА</p><h1>⭐ <span id="home-balance">1 000,000000</span></h1><p class="eyebrow">ТВОЙ ПОЛНЫЙ БАЛАНС</p><p class="muted">Покупай участки, устанавливай майнеры и развивай свою империю.</p></div>
+          <div class="planet">🪐</div>
+        </div>
+        <div class="stats-grid">
+          <article class="panel stat"><small>ОБЩИЙ ПУЛ</small><strong id="home-pool">100 000 ⭐</strong><span class="muted">Общий игровой фонд</span></article>
+          <article class="panel stat"><small>ТВОЯ МОЩНОСТЬ</small><strong id="home-power">0 MH</strong><span class="muted">Сумма активных майнеров</span></article>
+          <article class="panel stat"><small>УЧАСТКИ</small><strong id="home-plots">1</strong><span class="muted">В твоём владении</span></article>
+          <article class="panel stat"><small>АКТИВНЫЕ МАЙНЕРЫ</small><strong id="home-miners">0</strong><span class="muted">Работают на карте</span></article>
+        </div>
+        <div class="panel distribution">
+          <div><p class="eyebrow">СЛЕДУЮЩЕЕ РАСПРЕДЕЛЕНИЕ</p><strong class="countdown" id="countdown">01:00</strong><p class="muted">Демо-распределение происходит случайно: раз в 1–10 минут.</p></div>
+          <div class="distribution-side"><small>ТВОЯ НАГРАДА (ПРИМЕРНО)</small><strong id="share">0.000000 ⭐</strong><span class="muted">Зависит от общей мощности</span></div>
+        </div>
+        <div class="quick-actions"><button class="primary" data-go="map">Открыть карту</button><button class="secondary" data-go="shop">Выбрать майнер</button></div>
+        <p class="notice">Это демонстрационная игра: ⭐ здесь — виртуальные игровые очки, не настоящие Telegram Stars и не деньги.</p>
+      </section>
+
+      <section class="page" id="page-map">
+        <div class="section-heading"><div><p class="eyebrow">МИР 500 × 500</p><h2>Космическая карта</h2></div><div class="legend"><span><i class="free"></i> Свободно</span><span><i class="owned"></i> Твои</span><span><i class="market"></i> Твои на продаже</span><span><i class="rival"></i> Чужие</span><span><i class="rival-market"></i> Чужие на продаже</span></div></div>
+        <div class="map-toolbar panel"><button class="secondary" id="map-left">←</button><button class="secondary" id="map-up">↑</button><span id="map-coords">Сектор 1 / 625 · участки 1–400</span><button class="secondary" id="map-down">↓</button><button class="secondary" id="map-right">→</button></div>
+        <div class="map-layout">
+          <div class="map-grid panel" id="map-grid" aria-label="Карта участков"></div>
+          <aside class="panel plot-info" id="plot-info"><p class="eyebrow">ВЫБРАННЫЙ УЧАСТОК</p><h3 id="plot-title">Участок #1</h3><p class="muted" id="plot-status">Твой участок · уровень 1</p><div class="plot-metrics"><span>Уровень <b id="plot-level">1</b></span><span>Майнеров <b id="plot-slots">0 / 1</b></span></div><button class="primary full" id="buy-plot">Купить участок · 1 ⭐</button><button class="secondary full" id="upgrade-plot">Улучшить · 2 ⭐</button><button class="secondary full" id="list-plot">Выставить на продажу</button><p class="muted tiny" id="sale-price-info"></p><p class="muted tiny" id="plot-hint">Выбери участок на карте, чтобы посмотреть действия.</p></aside>
+        </div>
+      </section>
+
+      <section class="page" id="page-shop">
+        <div class="section-heading"><div><p class="eyebrow">ОБОРУДОВАНИЕ</p><h2>Магазин майнеров</h2></div><span class="muted">Демо-каталог</span></div>
+        <div class="miner-grid" id="shop-list"></div>
+      </section>
+
+      <section class="page" id="page-inventory">
+        <div class="section-heading"><div><p class="eyebrow">ТВОЁ ОБОРУДОВАНИЕ</p><h2>Инвентарь</h2></div></div>
+        <div class="subtabs"><button class="subtab active" data-inv="storage">Хранилище <span id="storage-count">0</span></button><button class="subtab" data-inv="active">Активные <span id="active-count">0</span></button></div>
+        <div class="miner-grid" id="inventory-list"></div>
+      </section>
+
+      <section class="page" id="page-pool">
+        <div class="section-heading"><div><p class="eyebrow">ОБЩАЯ ЭКОНОМИКА</p><h2>Игровой пул</h2></div></div>
+        <div class="panel pool-card"><small>ТЕКУЩИЙ РАЗМЕР ПУЛА</small><strong id="pool-total">100 000.000000 ⭐</strong><p class="muted">В демонстрации в пул поступают виртуальные игровые очки.</p></div>
+        <div class="stats-grid"><article class="panel stat"><small>РАСПРЕДЕЛЕНИЕ</small><strong>0,02%</strong><span class="muted">от пула за один блок</span></article><article class="panel stat"><small>МОЩНОСТЬ ВСЕХ ИГРОКОВ</small><strong id="pool-total-power">400 MH</strong><span class="muted">включая тестовую мощность других игроков</span></article><article class="panel stat"><small>ТВОЯ МОЩНОСТЬ</small><strong id="pool-power">0 MH</strong><span class="muted">активные майнеры</span></article><article class="panel stat"><small>СЕЙЧАС РАСПРЕДЕЛЯЕТСЯ</small><strong id="pool-distribution">20.000000 ⭐</strong><span class="muted">0,02% от текущего пула за блок</span></article><article class="panel stat"><small>ТВОЯ ДОЛЯ ОТ РАЗДАЧИ</small><strong id="pool-your-share">0,00%</strong><span class="muted">процент от суммы текущего блока</span></article><article class="panel stat"><small>ДРУГИЕ ИГРОКИ (ДЕМО)</small><strong id="pool-other-power">400 MH</strong><span class="muted">условная мощность NPC</span></article></div>
+        <p class="notice">Распределение в этой версии локальное и демонстрационное. Для общего пула между игроками понадобится сервер.</p>
+      </section>
+    </main>
+    <footer>STAR MINERS <span>DEMO BUILD 0.1</span></footer>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
