@@ -6,22 +6,24 @@ const MAP=500;
 const STORAGE_KEY='star-miners-clean-v2';
 
 const catalog=[
-{id:'scout',name:'Искатель',icon:'🛰️',price:50,power:10,reserve:55,desc:'Стартовый разведчик'},
-{id:'pulse',name:'Импульсный',icon:'🤖',price:180,power:35,reserve:198,desc:'Стабильная мощность'},
-{id:'crystal',name:'Кристальный',icon:'💎',price:450,power:100,reserve:495,desc:'Энергия кристаллов'},
-{id:'nova',name:'Нова',icon:'🚀',price:1000,power:280,reserve:1100,desc:'Усиленный двигатель'},
-{id:'quantum',name:'Квантовый',icon:'👾',price:2500,power:800,reserve:2750,desc:'Передовая технология'}
+ {id:'scout',name:'Искатель',icon:'🛰️',price:50,power:10,reserve:55,desc:'Стартовый разведчик'},
+ {id:'pulse',name:'Импульсный',icon:'🤖',price:180,power:35,reserve:198,desc:'Стабильная мощность'},
+ {id:'crystal',name:'Кристальный',icon:'💎',price:450,power:100,reserve:495,desc:'Энергия кристаллов'},
+ {id:'nova',name:'Нова',icon:'🚀',price:1000,power:280,reserve:1100,desc:'Усиленный двигатель'},
+ {id:'quantum',name:'Квантовый',icon:'👾',price:2500,power:800,reserve:2750,desc:'Передовая технология'}
 ];
 
-const nextDistribution=()=>((Math.floor(Date.now()/60000)+1)*60000);
 const fresh=()=>({
  balance:0,pool:0,plots:[],miners:[],
- selectedPlot:null,nextTick:nextDistribution()
+ selectedPlot:null,nextTick:Date.now()+60000
 });
 
 let state;
-try{state=JSON.parse(localStorage.getItem(STORAGE_KEY))||fresh();}
-catch{state=fresh();}
+try{
+ state=JSON.parse(localStorage.getItem(STORAGE_KEY))||fresh();
+}catch{
+ state=fresh();
+}
 
 function normalizeState(data){
  if(!data||typeof data!=='object'||Array.isArray(data))return fresh();
@@ -42,11 +44,7 @@ function normalizeState(data){
  result.miners=result.miners.filter(m=>m&&typeof m==='object');
 
  if(!Number.isFinite(result.nextTick)||result.nextTick<Date.now()){
-  result.nextTick=nextDistribution();
- }
-
- if(!result.plots.some(p=>Number(p.id)===Number(result.selectedPlot))){
-  result.selectedPlot=null;
+  result.nextTick=Date.now()+60000;
  }
 
  return result;
@@ -56,24 +54,44 @@ state=normalizeState(state);
 
 let invTab='storage';
 let toastTimer=0,zoom=1,offsetX=0,offsetY=0,drag=null;
-let canvas=$('map-canvas'),ctx=canvas.getContext('2d');
+let canvas=$('map-canvas');
+let ctx=canvas.getContext('2d');
 let currentPlayer=null,cloudReady=false,cloudTimer=null;
 let cloudSaving=false,cloudSaveAgain=false;
 let lastServerSync=0,serverSyncBusy=false;
 let globalTotalPower=0;
-
-// Общая карта всех игроков
 let globalMap=new Map();
+
+function toast(message){
+ const element=$('toast');
+ if(!element)return;
+ element.textContent=message;
+ element.classList.add('show');
+ clearTimeout(toastTimer);
+ toastTimer=setTimeout(()=>element.classList.remove('show'),2500);
+}
+
+const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{
+ minimumFractionDigits:d,
+ maximumFractionDigits:d
+});
+
+const owned=id=>state.plots.find(p=>Number(p.id)===Number(id));
+const active=()=>state.miners.filter(m=>m.plotId!==null&&m.plotId!==undefined);
+const power=()=>active().reduce((s,m)=>s+Number(m.power||0),0);
+const slots=p=>Number(p?.level)||1;
 
 function applyGlobalMap(rows){
  globalMap=new Map(
-  (Array.isArray(rows)?rows:[]).map(p=>[Number(p.id),{
-   id:Number(p.id),
-   ownerId:p.ownerId,
-   level:Number(p.level)||1,
-   forSale:Boolean(p.forSale),
-   price:p.price
-  }])
+  (Array.isArray(rows)?rows:[]).map(p=>[
+   Number(p.id),{
+    id:Number(p.id),
+    ownerId:p.ownerId,
+    level:Number(p.level)||1,
+    forSale:Boolean(p.forSale),
+    price:p.price===null?null:Number(p.price)
+   }
+  ])
  );
 
  if(currentPlayer){
@@ -85,43 +103,20 @@ function applyGlobalMap(rows){
     forSale:p.forSale
    }));
  }
-
- if(state.selectedPlot&&!globalMap.has(Number(state.selectedPlot))){
-  // Сохраняем выбранную свободную клетку
- }
 }
-
-function toast(s){
- let t=$('toast');
- t.textContent=s;
- t.classList.add('show');
- clearTimeout(toastTimer);
- toastTimer=setTimeout(()=>t.classList.remove('show'),2500);
-}
-
-const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{
- minimumFractionDigits:d,
- maximumFractionDigits:d
-});
-
-const owned=id=>state.plots.find(p=>Number(p.id)===Number(id));
-const active=()=>state.miners.filter(m=>m.plotId!==null&&m.plotId!==undefined);
-const power=()=>active().reduce((s,m)=>s+Number(m.power||0),0);
-const slots=p=>p.level||1;
 
 function save(){
  try{
   localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
  }catch(e){
-  console.error('Ошибка локального сохранения:',e);
+  console.error(e);
  }
  scheduleCloudSave();
 }
 
 async function cloudRequest(data){
- const tg=window.Telegram&&window.Telegram.WebApp;
-
- if(!tg||!tg.initData)throw new Error('Нет данных Telegram');
+ const tg=window.Telegram?.WebApp;
+ if(!tg?.initData)throw new Error('Нет данных Telegram');
 
  if(typeof SUPABASE_URL==='undefined'||typeof SUPABASE_KEY==='undefined'){
   throw new Error('Не найдены настройки Supabase');
@@ -142,7 +137,7 @@ async function cloudRequest(data){
  const result=await response.json();
 
  if(!response.ok||!result.success){
-  throw new Error(result.error||'Ошибка Supabase');
+  throw new Error(result.error||'Ошибка сервера');
  }
 
  return result;
@@ -197,7 +192,7 @@ async function syncServer(force=false){
   renderAll();
 
  }catch(error){
-  console.error('Ошибка серверной синхронизации:',error);
+  console.error('Ошибка синхронизации:',error);
  }finally{
   serverSyncBusy=false;
  }
@@ -214,13 +209,11 @@ async function cloudSave(){
  cloudSaving=true;
 
  try{
-  await cloudRequest({action:'save',state:state});
-  console.log('STAR MINERS: облачное сохранение выполнено');
+  await cloudRequest({action:'save',state});
  }catch(error){
-  console.error('Ошибка облачного сохранения:',error);
+  console.error('Ошибка сохранения:',error);
  }finally{
   cloudSaving=false;
-
   if(cloudSaveAgain){
    cloudSaveAgain=false;
    cloudSave();
@@ -235,7 +228,7 @@ function scheduleCloudSave(){
 }
 
 async function authenticateTelegram(){
- const tg=window.Telegram&&window.Telegram.WebApp;
+ const tg=window.Telegram?.WebApp;
  if(!tg)return;
 
  tg.ready();
@@ -249,23 +242,10 @@ async function authenticateTelegram(){
   const auth=await cloudRequest({});
   currentPlayer=auth.player;
 
-  console.log('STAR MINERS: игрок авторизован',currentPlayer);
-
   const loaded=await cloudRequest({action:'load'});
 
-  if(loaded.state){
-   state=normalizeState(loaded.state);
-  }else{
-   state=normalizeState(state);
-  }
-
+  if(loaded.state)state=normalizeState(loaded.state);
   if(loaded.map)applyGlobalMap(loaded.map);
-
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-
-  cloudReady=true;
-
-  if(!loaded.state)await cloudSave();
 
   if(loaded.pool){
    state.pool=Number(loaded.pool.balance)||0;
@@ -274,17 +254,48 @@ async function authenticateTelegram(){
    }
   }
 
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+  cloudReady=true;
+
   renderAll();
   await syncServer(true);
-  tick();
-
   toast('Вход через Telegram выполнен!');
 
  }catch(error){
   cloudReady=false;
-  console.error('Ошибка авторизации Telegram:',error);
-  toast('Ошибка входа: '+(error.message||'неизвестная ошибка'));
+  console.error(error);
+  toast('Ошибка входа: '+error.message);
  }
+}
+
+async function plotAction(action,extra={}){
+ const id=Number(state.selectedPlot);
+
+ if(!Number.isInteger(id)||id<1||id>250000){
+  throw new Error('Сначала выбери участок');
+ }
+
+ const result=await cloudRequest({
+  action,
+  plotId:id,
+  ...extra
+ });
+
+ if(result.state)state=normalizeState(result.state);
+ if(result.map)applyGlobalMap(result.map);
+
+ if(result.pool){
+  state.pool=Number(result.pool.balance)||0;
+  if(result.pool.next_distribution){
+   state.nextTick=Date.parse(result.pool.next_distribution);
+  }
+ }
+
+ lastServerSync=Date.now();
+ localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+ renderAll();
+
+ return result;
 }
 
 function go(tab){
@@ -299,7 +310,7 @@ function go(tab){
  if(tab==='map'){
   requestAnimationFrame(()=>{
    resize();
-   centerMap();
+   drawMap();
    syncServer(true);
   });
  }
@@ -317,9 +328,9 @@ document.querySelectorAll('[data-go]').forEach(b=>
 );
 
 function stats(){
- let p=power();
- let dist=state.pool*.0002;
- let share=globalTotalPower>0?p/globalTotalPower*100:0;
+ const p=power();
+ const dist=state.pool*.0002;
+ const share=globalTotalPower>0?p/globalTotalPower*100:0;
 
  $('balance').textContent=fmt(state.balance,1);
  $('home-balance').textContent=fmt(state.balance,6);
@@ -339,12 +350,10 @@ function stats(){
 }
 
 function resize(){
- let r=canvas.getBoundingClientRect();
- let dpr=Math.max(1,window.devicePixelRatio||1);
-
+ const r=canvas.getBoundingClientRect();
+ const dpr=Math.max(1,window.devicePixelRatio||1);
  canvas.width=Math.round(r.width*dpr);
  canvas.height=Math.round(r.height*dpr);
-
  ctx.setTransform(dpr,0,0,dpr,0,0);
  drawMap();
 }
@@ -354,50 +363,39 @@ function cellSize(){return 8*zoom;}
 function drawMap(){
  if(!ctx)return;
 
- let w=canvas.clientWidth,h=canvas.clientHeight;
+ const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
 
  ctx.clearRect(0,0,w,h);
  ctx.fillStyle='#080f20';
  ctx.fillRect(0,0,w,h);
 
- let s=cellSize();
- let cols=Math.ceil(w/s)+2;
- let rows=Math.ceil(h/s)+2;
- let startX=Math.floor(-offsetX/s);
- let startY=Math.floor(-offsetY/s);
-
- ctx.strokeStyle='#1b2942';
- ctx.lineWidth=.7;
+ const s=cellSize();
+ const cols=Math.ceil(w/s)+2;
+ const rows=Math.ceil(h/s)+2;
+ const startX=Math.floor(-offsetX/s);
+ const startY=Math.floor(-offsetY/s);
 
  for(let ry=0;ry<rows;ry++){
-  let y=startY+ry;
+  const y=startY+ry;
   if(y<0||y>=MAP)continue;
 
   for(let rx=0;rx<cols;rx++){
-   let x=startX+rx;
+   const x=startX+rx;
    if(x<0||x>=MAP)continue;
 
-   let px=offsetX+x*s;
-   let py=offsetY+y*s;
-   let id=y*MAP+x+1;
-   let p=globalMap.get(id);
+   const px=offsetX+x*s;
+   const py=offsetY+y*s;
+   const id=y*MAP+x+1;
+   const p=globalMap.get(id);
 
-   if(!p){
-    ctx.fillStyle='#080808';
-   }else if(p.forSale){
-    ctx.fillStyle='#187b50';
-   }else if(String(p.ownerId)===String(currentPlayer?.id)){
+   if(!p)ctx.fillStyle='#080808';
+   else if(p.forSale)ctx.fillStyle='#187b50';
+   else if(String(p.ownerId)===String(currentPlayer?.id)){
     ctx.fillStyle='#176a9b';
-   }else{
-    ctx.fillStyle='#b83232';
-   }
+   }else ctx.fillStyle='#b83232';
 
-   ctx.fillRect(
-    px+.5,py+.5,
-    Math.max(1,s-1),
-    Math.max(1,s-1)
-   );
+   ctx.fillRect(px+.5,py+.5,Math.max(1,s-1),Math.max(1,s-1));
 
    if(Number(state.selectedPlot)===id){
     ctx.strokeStyle='#fff';
@@ -406,16 +404,10 @@ function drawMap(){
    }
   }
  }
-
- if(s>=22){
-  ctx.fillStyle='#9aabc7';
-  ctx.font='10px Manrope';
-  ctx.fillText('500 × 500',12,18);
- }
 }
 
 function centerMap(){
- let w=canvas.clientWidth,h=canvas.clientHeight;
+ const w=canvas.clientWidth,h=canvas.clientHeight;
  zoom=1;
  offsetX=(w-MAP*cellSize())/2;
  offsetY=(h-MAP*cellSize())/2;
@@ -423,7 +415,7 @@ function centerMap(){
 }
 
 function point(e){
- let r=canvas.getBoundingClientRect();
+ const r=canvas.getBoundingClientRect();
  return{x:e.clientX-r.left,y:e.clientY-r.top};
 }
 
@@ -435,10 +427,8 @@ canvas.addEventListener('pointerdown',e=>{
 
 canvas.addEventListener('pointermove',e=>{
  if(!drag)return;
-
- let q=point(e);
- let dx=q.x-drag.x;
- let dy=q.y-drag.y;
+ const q=point(e);
+ const dx=q.x-drag.x,dy=q.y-drag.y;
 
  if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
 
@@ -451,13 +441,12 @@ canvas.addEventListener('pointermove',e=>{
 
 canvas.addEventListener('pointerup',e=>{
  if(!drag)return;
-
- let q=point(e);
+ const q=point(e);
 
  if(!drag.moved){
-  let s=cellSize();
-  let x=Math.floor((q.x-offsetX)/s);
-  let y=Math.floor((q.y-offsetY)/s);
+  const s=cellSize();
+  const x=Math.floor((q.x-offsetX)/s);
+  const y=Math.floor((q.y-offsetY)/s);
 
   if(x>=0&&x<MAP&&y>=0&&y<MAP){
    state.selectedPlot=y*MAP+x+1;
@@ -477,17 +466,15 @@ canvas.addEventListener('pointercancel',()=>{
 
 canvas.addEventListener('wheel',e=>{
  e.preventDefault();
-
- let q=point(e);
- let old=cellSize();
- let factor=e.deltaY<0?1.18:1/1.18;
- let newZoom=Math.max(.35,Math.min(7,zoom*factor));
- let ns=8*newZoom;
+ const q=point(e);
+ const old=cellSize();
+ const factor=e.deltaY<0?1.18:1/1.18;
+ const newZoom=Math.max(.35,Math.min(7,zoom*factor));
+ const ns=8*newZoom;
 
  offsetX=q.x-(q.x-offsetX)*ns/old;
  offsetY=q.y-(q.y-offsetY)*ns/old;
  zoom=newZoom;
-
  drawMap();
 },{passive:false});
 
@@ -503,33 +490,84 @@ $('zoom-out').onclick=()=>{
 
 $('map-center').onclick=centerMap;
 
-function renderPlotInfo(){
- let id=state.selectedPlot;
- let globalPlot=id?globalMap.get(Number(id)):null;
- let p=id?owned(id):null;
+// Кнопка покупки чужого участка создаётся автоматически
+function ensureMarketButton(){
+ if($('buy-listed-plot'))return;
 
- let isFree=!globalPlot;
- let isMine=!!globalPlot&&
+ const buy=$('buy-plot');
+ if(!buy)return;
+
+ const button=document.createElement('button');
+ button.id='buy-listed-plot';
+ button.className=buy.className||'primary';
+ button.hidden=true;
+ button.textContent='Купить участок';
+
+ buy.insertAdjacentElement('afterend',button);
+
+ button.onclick=async()=>{
+  const id=Number(state.selectedPlot);
+  const plot=globalMap.get(id);
+
+  if(!plot||!plot.forSale){
+   return toast('Участок больше не продаётся');
+  }
+
+  if(String(plot.ownerId)===String(currentPlayer?.id)){
+   return toast('Нельзя купить собственный участок');
+  }
+
+  if(state.balance<plot.price){
+   return toast('Недостаточно ⭐');
+  }
+
+  if(!confirm(
+   `Купить участок #${id} за ${fmt(plot.price,2)} ⭐?`
+  ))return;
+
+  button.disabled=true;
+
+  try{
+   await plotAction('plot_buy_listed');
+   toast('Участок успешно куплен!');
+  }catch(error){
+   toast(error.message||'Ошибка покупки');
+   await syncServer(true);
+  }finally{
+   button.disabled=false;
+  }
+ };
+}
+
+function renderPlotInfo(){
+ ensureMarketButton();
+
+ const id=Number(state.selectedPlot);
+ const globalPlot=id?globalMap.get(id):null;
+ const p=id?owned(id):null;
+
+ const isFree=!globalPlot;
+ const isMine=!!globalPlot&&
   String(globalPlot.ownerId)===String(currentPlayer?.id);
+ const isForSale=!!globalPlot&&globalPlot.forSale;
 
  $('plot-title').textContent=id?'Участок #'+id:'Участок не выбран';
 
  if(isFree){
   $('plot-status').textContent='Свободный участок';
  }else if(isMine){
-  $('plot-status').textContent=
-   (globalPlot.forSale?'Твой участок · выставлен на продажу':'Твой участок')+
-   ' · уровень '+globalPlot.level;
+  $('plot-status').textContent=isForSale
+   ?'Твой участок · продаётся за '+fmt(globalPlot.price,2)+' ⭐'
+   :'Твой участок · уровень '+globalPlot.level;
  }else{
-  $('plot-status').textContent=
-   (globalPlot.forSale?'Выставлен на продажу':'Занят другим игроком')+
-   ' · уровень '+globalPlot.level;
+  $('plot-status').textContent=isForSale
+   ?'Продаётся за '+fmt(globalPlot.price,2)+' ⭐'
+   :'Занят другим игроком';
  }
 
  $('plot-level').textContent=globalPlot?globalPlot.level:'—';
 
- let count=p?state.miners.filter(m=>Number(m.plotId)===Number(id)).length:0;
-
+ const count=p?state.miners.filter(m=>Number(m.plotId)===id).length:0;
  $('plot-slots').textContent=isMine?
   `${count} / ${slots(p||globalPlot)}`:'—';
 
@@ -537,25 +575,33 @@ function renderPlotInfo(){
  $('buy-plot').disabled=!isFree||state.balance<1;
 
  $('upgrade-plot').hidden=!isMine||globalPlot.level>=20;
+
  $('list-plot').hidden=!isMine;
+ $('list-plot').textContent=isForSale
+  ?'Изменить цену / снять с продажи'
+  :'Выставить на продажу';
 
- $('upgrade-plot').textContent=p?
-  `Улучшить · ${fmt(Math.pow(2,p.level),0)} ⭐`:
-  'Улучшить';
+ const buyButton=$('buy-listed-plot');
+ if(buyButton){
+  buyButton.hidden=isMine||!isForSale;
+  buyButton.disabled=isMine||!isForSale;
+  buyButton.textContent=isForSale
+   ?'Купить за '+fmt(globalPlot.price,2)+' ⭐'
+   :'Купить участок';
+ }
 
- $('list-plot').textContent=globalPlot?.forSale?
-  'Снять с продажи':'Выставить на продажу';
-
- $('plot-hint').textContent=isFree?
-  'Свободный участок стоит 1 ⭐. Для покупки нужен игровой баланс.':
-  isMine?
-   'Это твой участок.':
-   'Этот участок принадлежит другому игроку.';
+ $('plot-hint').textContent=isFree
+  ?'Свободный участок стоит 1 ⭐.'
+  :isMine
+   ?'Это твой участок.'
+   :isForSale
+    ?'Участок выставлен на продажу.'
+    :'Этот участок принадлежит другому игроку.';
 }
 
-// Покупка участка через серверную функцию
+// Первичная покупка свободного участка
 $('buy-plot').onclick=async()=>{
- let id=Number(state.selectedPlot);
+ const id=Number(state.selectedPlot);
 
  if(!id||globalMap.has(id))return;
  if(state.balance<1)return toast('Недостаточно ⭐');
@@ -563,52 +609,70 @@ $('buy-plot').onclick=async()=>{
  $('buy-plot').disabled=true;
 
  try{
-  const result=await cloudRequest({
-   action:'plot_buy',
-   plotId:id
-  });
-
-  if(result.state)state=normalizeState(result.state);
-  if(result.map)applyGlobalMap(result.map);
-
-  if(result.pool){
-   state.pool=Number(result.pool.balance)||0;
-   if(result.pool.next_distribution){
-    state.nextTick=Date.parse(result.pool.next_distribution);
-   }
-  }
-
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-  renderAll();
+  await plotAction('plot_buy');
   toast('Участок куплен!');
-
  }catch(error){
   toast(error.message||'Не удалось купить участок');
-  $('buy-plot').disabled=false;
   await syncServer(true);
  }
 };
 
-// Улучшение участка пока оставлено через прежнюю покупку.
-// Подключим обновление уровня в общей таблице следующим шагом.
-$('upgrade-plot').onclick=async()=>{
- let p=owned(state.selectedPlot);
- if(!p||p.level>=20)return;
+// Выставление, изменение цены или снятие с продажи
+$('list-plot').onclick=async()=>{
+ const id=Number(state.selectedPlot);
+ const plot=globalMap.get(id);
 
- toast('Подключим улучшение к общей карте следующим шагом.');
+ if(!plot||String(plot.ownerId)!==String(currentPlayer?.id)){
+  return toast('Это не твой участок');
+ }
+
+ if(plot.forSale){
+  const remove=confirm(
+   'Снять участок с продажи?\n\nНажми «Отмена», чтобы изменить цену.'
+  );
+
+  if(remove){
+   try{
+    await plotAction('plot_cancel');
+    toast('Участок снят с продажи');
+   }catch(error){
+    toast(error.message||'Не удалось снять участок');
+   }
+   return;
+  }
+ }
+
+ const entered=prompt(
+  'Укажи цену участка в ⭐:',
+  plot.forSale?String(plot.price):'10'
+ );
+
+ if(entered===null)return;
+
+ const price=Number(entered.replace(',','.').trim());
+
+ if(!Number.isFinite(price)||price<=0||price>1000000000){
+  return toast('Введи корректную цену');
+ }
+
+ try{
+  await plotAction('plot_list',{price});
+  toast('Участок выставлен за '+fmt(price,2)+' ⭐');
+ }catch(error){
+  toast(error.message||'Не удалось выставить участок');
+ }
 };
 
-// Продажа участка пока не меняет общую таблицу.
-// Не допускаем локального изменения, которое исчезнет при синхронизации.
-$('list-plot').onclick=()=>{
- toast('Подключим продажу участка к общей карте следующим шагом.');
+// Улучшение пока не подключено к общей таблице
+$('upgrade-plot').onclick=()=>{
+ toast('Улучшение общей карты подключим отдельно.');
 };
 
 function renderShop(){
  $('shop-list').innerHTML='';
 
  catalog.forEach(m=>{
-  let c=document.createElement('article');
+  const c=document.createElement('article');
   c.className='miner-card';
 
   c.innerHTML=`
@@ -653,10 +717,10 @@ function renderInventory(){
   b.classList.toggle('active',b.dataset.inv===invTab)
  );
 
- let list=$('inventory-list');
+ const list=$('inventory-list');
  list.innerHTML='';
 
- let items=state.miners.filter(m=>
+ const items=state.miners.filter(m=>
   invTab==='storage'?m.plotId==null:m.plotId!=null
  );
 
@@ -667,7 +731,7 @@ function renderInventory(){
  }
 
  items.forEach(m=>{
-  let c=document.createElement('article');
+  const c=document.createElement('article');
   c.className='miner-card';
 
   c.innerHTML=`
@@ -682,36 +746,30 @@ function renderInventory(){
 
   c.querySelector('button').onclick=()=>{
    if(m.plotId==null){
-    let choices=state.plots.filter(p=>
+    const choices=state.plots.filter(p=>
      !p.forSale&&
      state.miners.filter(x=>Number(x.plotId)===Number(p.id)).length<slots(p)
     );
 
-    if(!choices.length){
-     return toast('Нет своего участка со свободным местом.');
-    }
+    if(!choices.length)return toast('Нет участка со свободным местом');
 
-    let promptText='Куда установить майнера? Введи номер своего участка:\n'+
-     choices.map(p=>
-      `#${p.id} (свободно ${
-       slots(p)-state.miners.filter(x=>Number(x.plotId)===Number(p.id)).length
-      } мест)`
-     ).join('\n');
+    const raw=prompt(
+     'Введи номер участка:\n'+choices.map(p=>'#'+p.id).join('\n'),
+     String(choices[0].id)
+    );
 
-    let raw=window.prompt(promptText,String(choices[0].id));
     if(raw===null)return;
 
-    let id=Number(raw.replace('#','').trim());
-    let p=choices.find(x=>Number(x.id)===id);
+    const id=Number(raw.replace('#','').trim());
+    const p=choices.find(x=>Number(x.id)===id);
 
-    if(!p)return toast('Укажи номер своего участка из списка.');
+    if(!p)return toast('Неверный номер участка');
 
     m.plotId=id;
     toast('Майнер установлен!');
-
    }else{
     m.plotId=null;
-    toast('Майнер возвращён в хранилище.');
+    toast('Майнер возвращён в хранилище');
    }
 
    save();
@@ -732,7 +790,7 @@ document.querySelectorAll('[data-inv]').forEach(b=>{
 function tick(){
  syncServer();
 
- let left=Math.max(0,state.nextTick-Date.now());
+ const left=Math.max(0,state.nextTick-Date.now());
 
  $('countdown').textContent=
   String(Math.floor(left/60000)).padStart(2,'0')+':'+
