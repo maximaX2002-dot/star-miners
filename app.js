@@ -12,26 +12,15 @@ const catalog=[
 {id:'quantum',name:'Квантовый',icon:'👾',price:2500,power:800,reserve:2750,desc:'Передовая технология'}
 ];
 
-const nextDistribution=()=>(
- (Math.floor(Date.now()/60000)+1)*60000
-);
-
-const fresh=()=>({
- balance:0,pool:0,plots:[],miners:[],
- selectedPlot:null,nextTick:nextDistribution()
-});
+const nextDistribution=()=>((Math.floor(Date.now()/60000)+1)*60000);
+const fresh=()=>({balance:0,pool:0,plots:[],miners:[],selectedPlot:null,nextTick:nextDistribution()});
 
 let state;
-
-try{
- state=JSON.parse(localStorage.getItem(STORAGE_KEY))||fresh();
-}catch{
- state=fresh();
-}
+try{state=JSON.parse(localStorage.getItem(STORAGE_KEY))||fresh();}
+catch{state=fresh();}
 
 function normalizeState(data){
  if(!data||typeof data!=='object'||Array.isArray(data))return fresh();
-
  const result={
   balance:Number(data.balance)||0,
   pool:Number(data.pool)||0,
@@ -40,45 +29,20 @@ function normalizeState(data){
   selectedPlot:data.selectedPlot??null,
   nextTick:Number(data.nextTick)
  };
-
- result.plots=result.plots.filter(p=>
-  p&&Number.isInteger(p.id)&&p.id>=1&&p.id<=MAP*MAP
- );
-
- result.miners=result.miners.filter(m=>
-  m&&typeof m==='object'
- );
-
- if(!Number.isFinite(result.nextTick)||result.nextTick<Date.now()){
-  result.nextTick=nextDistribution();
- }
-
- if(!result.plots.some(p=>p.id===result.selectedPlot)){
-  result.selectedPlot=null;
- }
-
+ result.plots=result.plots.filter(p=>p&&Number.isInteger(p.id)&&p.id>=1&&p.id<=MAP*MAP);
+ result.miners=result.miners.filter(m=>m&&typeof m==='object');
+ if(!Number.isFinite(result.nextTick)||result.nextTick<Date.now())result.nextTick=nextDistribution();
+ if(!result.plots.some(p=>p.id===result.selectedPlot))result.selectedPlot=null;
  return result;
 }
-
 state=normalizeState(state);
 
-let invTab='storage';
-let toastTimer=0;
-let zoom=1;
-let offsetX=0;
-let offsetY=0;
-let drag=null;
-
-let canvas=$('map-canvas');
-let ctx=canvas.getContext('2d');
-
-let currentPlayer=null;
-let cloudReady=false;
-let cloudTimer=null;
-let cloudSaving=false;
-let cloudSaveAgain=false;
-let lastServerSync=0;
-let serverSyncBusy=false;
+let invTab='storage',toastTimer=0,zoom=1,offsetX=0,offsetY=0,drag=null;
+let canvas=$('map-canvas'),ctx=canvas.getContext('2d');
+let currentPlayer=null,cloudReady=false,cloudTimer=null;
+let cloudSaving=false,cloudSaveAgain=false;
+let lastServerSync=0,serverSyncBusy=false;
+let globalTotalPower=0;
 
 function toast(s){
  let t=$('toast');
@@ -88,69 +52,40 @@ function toast(s){
  toastTimer=setTimeout(()=>t.classList.remove('show'),2500);
 }
 
-const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{
- minimumFractionDigits:d,
- maximumFractionDigits:d
-});
-
+const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
 const owned=id=>state.plots.find(p=>p.id===id);
 const active=()=>state.miners.filter(m=>m.plotId!==null&&m.plotId!==undefined);
 const power=()=>active().reduce((s,m)=>s+Number(m.power||0),0);
 const slots=p=>p.level||1;
 
 function save(){
- try{
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
- }catch(e){
-  console.error('Ошибка локального сохранения:',e);
- }
+ try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}
+ catch(e){console.error('Ошибка локального сохранения:',e);}
  scheduleCloudSave();
 }
 
 async function cloudRequest(data){
  const tg=window.Telegram&&window.Telegram.WebApp;
-
  if(!tg||!tg.initData)throw new Error('Нет данных Telegram');
+ if(typeof SUPABASE_URL==='undefined'||typeof SUPABASE_KEY==='undefined')throw new Error('Не найдены настройки Supabase');
 
- if(typeof SUPABASE_URL==='undefined'||typeof SUPABASE_KEY==='undefined'){
-  throw new Error('Не найдены настройки Supabase');
- }
-
- const response=await fetch(
-  SUPABASE_URL+'/functions/v1/telegram-auth',
-  {
-   method:'POST',
-   headers:{
-    'Content-Type':'application/json',
-    'apikey':SUPABASE_KEY
-   },
-   body:JSON.stringify({initData:tg.initData,...data})
-  }
- );
-
+ const response=await fetch(SUPABASE_URL+'/functions/v1/telegram-auth',{
+  method:'POST',
+  headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY},
+  body:JSON.stringify({initData:tg.initData,...data})
+ });
  const result=await response.json();
-
- if(!response.ok||!result.success){
-  throw new Error(result.error||'Ошибка Supabase');
- }
-
+ if(!response.ok||!result.success)throw new Error(result.error||'Ошибка Supabase');
  return result;
 }
 
 async function cloudPurchase(cost,nextState){
- const result=await cloudRequest({
-  action:'purchase',
-  cost,
-  state:nextState
- });
-
+ const result=await cloudRequest({action:'purchase',cost,state:nextState});
  if(result.state)state=normalizeState(result.state);
 
  if(result.pool){
   state.pool=Number(result.pool.balance)||0;
-  if(result.pool.next_distribution){
-   state.nextTick=Date.parse(result.pool.next_distribution);
-  }
+  if(result.pool.next_distribution)state.nextTick=Date.parse(result.pool.next_distribution);
  }
 
  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
@@ -161,7 +96,6 @@ async function cloudPurchase(cost,nextState){
 async function syncServer(force=false){
  if(!cloudReady||serverSyncBusy)return;
  if(!force&&Date.now()-lastServerSync<5000)return;
-
  serverSyncBusy=true;
 
  try{
@@ -170,16 +104,17 @@ async function syncServer(force=false){
 
   if(result.state)state=normalizeState(result.state);
 
+  if(Number.isFinite(Number(result.totalPower))){
+   globalTotalPower=Number(result.totalPower);
+  }
+
   if(result.pool){
    state.pool=Number(result.pool.balance)||0;
-   if(result.pool.next_distribution){
-    state.nextTick=Date.parse(result.pool.next_distribution);
-   }
+   if(result.pool.next_distribution)state.nextTick=Date.parse(result.pool.next_distribution);
   }
 
   localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
   renderAll();
-
  }catch(error){
   console.error('Ошибка серверной синхронизации:',error);
  }finally{
@@ -189,12 +124,7 @@ async function syncServer(force=false){
 
 async function cloudSave(){
  if(!cloudReady||!currentPlayer)return;
-
- if(cloudSaving){
-  cloudSaveAgain=true;
-  return;
- }
-
+ if(cloudSaving){cloudSaveAgain=true;return;}
  cloudSaving=true;
 
  try{
@@ -204,17 +134,12 @@ async function cloudSave(){
   console.error('Ошибка облачного сохранения:',error);
  }finally{
   cloudSaving=false;
-
-  if(cloudSaveAgain){
-   cloudSaveAgain=false;
-   cloudSave();
-  }
+  if(cloudSaveAgain){cloudSaveAgain=false;cloudSave();}
  }
 }
 
 function scheduleCloudSave(){
  if(!cloudReady)return;
-
  clearTimeout(cloudTimer);
  cloudTimer=setTimeout(()=>cloudSave(),800);
 }
@@ -222,18 +147,13 @@ function scheduleCloudSave(){
 async function authenticateTelegram(){
  const tg=window.Telegram&&window.Telegram.WebApp;
  if(!tg)return;
-
  tg.ready();
 
- if(!tg.initData){
-  toast('Не удалось получить данные Telegram');
-  return;
- }
+ if(!tg.initData){toast('Не удалось получить данные Telegram');return;}
 
  try{
   const auth=await cloudRequest({});
   currentPlayer=auth.player;
-
   console.log('STAR MINERS: игрок авторизован',currentPlayer);
 
   const loaded=await cloudRequest({action:'load'});
@@ -241,27 +161,20 @@ async function authenticateTelegram(){
   if(loaded.state){
    state=normalizeState(loaded.state);
    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-  }else{
-   state=normalizeState(state);
-  }
+  }else state=normalizeState(state);
 
   cloudReady=true;
-
   if(!loaded.state)await cloudSave();
 
   if(loaded.pool){
    state.pool=Number(loaded.pool.balance)||0;
-   if(loaded.pool.next_distribution){
-    state.nextTick=Date.parse(loaded.pool.next_distribution);
-   }
+   if(loaded.pool.next_distribution)state.nextTick=Date.parse(loaded.pool.next_distribution);
   }
 
   renderAll();
   await syncServer(true);
   tick();
-
   toast('Вход через Telegram выполнен!');
-
  }catch(error){
   cloudReady=false;
   console.error('Ошибка авторизации Telegram:',error);
@@ -270,36 +183,21 @@ async function authenticateTelegram(){
 }
 
 function go(tab){
- document.querySelectorAll('.page').forEach(p=>
-  p.classList.toggle('active',p.id==='page-'+tab)
- );
+ document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+tab));
+ document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
 
- document.querySelectorAll('.tab').forEach(b=>
-  b.classList.toggle('active',b.dataset.tab===tab)
- );
-
- if(tab==='map'){
-  requestAnimationFrame(()=>{
-   resize();
-   centerMap();
-  });
- }
-
+ if(tab==='map')requestAnimationFrame(()=>{resize();centerMap();});
  if(tab==='shop')renderShop();
  if(tab==='inventory')renderInventory();
 }
 
-document.querySelectorAll('.tab').forEach(b=>
- b.addEventListener('click',()=>go(b.dataset.tab))
-);
-
-document.querySelectorAll('[data-go]').forEach(b=>
- b.addEventListener('click',()=>go(b.dataset.go))
-);
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>go(b.dataset.tab)));
+document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 
 function stats(){
  let p=power();
  let dist=state.pool*.0002;
+ let share=globalTotalPower>0?p/globalTotalPower*100:0;
 
  $('balance').textContent=fmt(state.balance,1);
  $('home-balance').textContent=fmt(state.balance,6);
@@ -309,9 +207,9 @@ function stats(){
  $('pool-power').textContent=fmt(p,0)+' MH';
  $('home-plots').textContent=state.plots.length;
  $('home-miners').textContent=active().length;
- $('share').textContent=fmt(p?dist:0,6)+' ⭐';
+ $('share').textContent=fmt(p&&globalTotalPower>0?dist*p/globalTotalPower:0,6)+' ⭐';
  $('pool-distribution').textContent=fmt(dist,6)+' ⭐';
- $('pool-your-share').textContent=p?'100,00%':'0,00%';
+ $('pool-your-share').textContent=fmt(share,2)+'%';
  $('storage-count').textContent=state.miners.filter(m=>m.plotId==null).length;
  $('active-count').textContent=active().length;
 }
@@ -319,22 +217,17 @@ function stats(){
 function resize(){
  let r=canvas.getBoundingClientRect();
  let dpr=Math.max(1,window.devicePixelRatio||1);
-
  canvas.width=Math.round(r.width*dpr);
  canvas.height=Math.round(r.height*dpr);
  ctx.setTransform(dpr,0,0,dpr,0,0);
  drawMap();
 }
 
-function cellSize(){
- return 8*zoom;
-}
+function cellSize(){return 8*zoom;}
 
 function drawMap(){
  if(!ctx)return;
-
- let w=canvas.clientWidth;
- let h=canvas.clientHeight;
+ let w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
 
  ctx.clearRect(0,0,w,h);
@@ -342,10 +235,8 @@ function drawMap(){
  ctx.fillRect(0,0,w,h);
 
  let s=cellSize();
- let cols=Math.ceil(w/s)+2;
- let rows=Math.ceil(h/s)+2;
- let startX=Math.floor(-offsetX/s);
- let startY=Math.floor(-offsetY/s);
+ let cols=Math.ceil(w/s)+2,rows=Math.ceil(h/s)+2;
+ let startX=Math.floor(-offsetX/s),startY=Math.floor(-offsetY/s);
 
  ctx.strokeStyle='#1b2942';
  ctx.lineWidth=.7;
@@ -353,20 +244,14 @@ function drawMap(){
  for(let ry=0;ry<rows;ry++){
   let y=startY+ry;
   if(y<0||y>=MAP)continue;
-
   for(let rx=0;rx<cols;rx++){
    let x=startX+rx;
    if(x<0||x>=MAP)continue;
 
-   let px=offsetX+x*s;
-   let py=offsetY+y*s;
-   let id=y*MAP+x+1;
-   let p=owned(id);
+   let px=offsetX+x*s,py=offsetY+y*s;
+   let id=y*MAP+x+1,p=owned(id);
 
-   ctx.fillStyle=p?
-    (p.forSale?'#187b50':'#176a9b'):
-    '#26344c';
-
+   ctx.fillStyle=p?(p.forSale?'#187b50':'#176a9b'):'#26344c';
    ctx.fillRect(px+.5,py+.5,Math.max(1,s-1),Math.max(1,s-1));
 
    if(state.selectedPlot===id){
@@ -385,9 +270,7 @@ function drawMap(){
 }
 
 function centerMap(){
- let w=canvas.clientWidth;
- let h=canvas.clientHeight;
-
+ let w=canvas.clientWidth,h=canvas.clientHeight;
  zoom=1;
  offsetX=(w-MAP*cellSize())/2;
  offsetY=(h-MAP*cellSize())/2;
@@ -407,30 +290,18 @@ canvas.addEventListener('pointerdown',e=>{
 
 canvas.addEventListener('pointermove',e=>{
  if(!drag)return;
-
- let q=point(e);
- let dx=q.x-drag.x;
- let dy=q.y-drag.y;
-
+ let q=point(e),dx=q.x-drag.x,dy=q.y-drag.y;
  if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
-
- if(drag.moved){
-  offsetX=drag.ox+dx;
-  offsetY=drag.oy+dy;
-  drawMap();
- }
+ if(drag.moved){offsetX=drag.ox+dx;offsetY=drag.oy+dy;drawMap();}
 });
 
 canvas.addEventListener('pointerup',e=>{
  if(!drag)return;
-
  let q=point(e);
 
  if(!drag.moved){
   let s=cellSize();
-  let x=Math.floor((q.x-offsetX)/s);
-  let y=Math.floor((q.y-offsetY)/s);
-
+  let x=Math.floor((q.x-offsetX)/s),y=Math.floor((q.y-offsetY)/s);
   if(x>=0&&x<MAP&&y>=0&&y<MAP){
    state.selectedPlot=y*MAP+x+1;
    renderPlotInfo();
@@ -449,42 +320,27 @@ canvas.addEventListener('pointercancel',()=>{
 
 canvas.addEventListener('wheel',e=>{
  e.preventDefault();
-
- let q=point(e);
- let old=cellSize();
+ let q=point(e),old=cellSize();
  let factor=e.deltaY<0?1.18:1/1.18;
  let newZoom=Math.max(.35,Math.min(7,zoom*factor));
  let ns=8*newZoom;
-
  offsetX=q.x-(q.x-offsetX)*ns/old;
  offsetY=q.y-(q.y-offsetY)*ns/old;
  zoom=newZoom;
  drawMap();
 },{passive:false});
 
-$('zoom-in').onclick=()=>{
- zoom=Math.min(7,zoom*1.25);
- drawMap();
-};
-
-$('zoom-out').onclick=()=>{
- zoom=Math.max(.35,zoom/1.25);
- drawMap();
-};
-
+$('zoom-in').onclick=()=>{zoom=Math.min(7,zoom*1.25);drawMap();};
+$('zoom-out').onclick=()=>{zoom=Math.max(.35,zoom/1.25);drawMap();};
 $('map-center').onclick=centerMap;
 
 function renderPlotInfo(){
- let id=state.selectedPlot;
- let p=id?owned(id):null;
+ let id=state.selectedPlot,p=id?owned(id):null;
 
  $('plot-title').textContent=id?'Участок #'+id:'Участок не выбран';
-
  $('plot-status').textContent=p?
-  (p.forSale?'Твой участок · выставлен на продажу':'Твой участок')+
-  ' · уровень '+p.level:
+  (p.forSale?'Твой участок · выставлен на продажу':'Твой участок')+' · уровень '+p.level:
   'Свободный участок';
-
  $('plot-level').textContent=p?p.level:'—';
 
  let count=p?state.miners.filter(m=>m.plotId===id).length:0;
@@ -494,15 +350,8 @@ function renderPlotInfo(){
  $('buy-plot').disabled=!!p||state.balance<1;
  $('upgrade-plot').hidden=!p||p.level>=20;
  $('list-plot').hidden=!p;
-
- $('upgrade-plot').textContent=p?
-  `Улучшить · ${fmt(Math.pow(2,p.level),0)} ⭐`:
-  'Улучшить';
-
- $('list-plot').textContent=p?.forSale?
-  'Снять с продажи':
-  'Выставить на продажу';
-
+ $('upgrade-plot').textContent=p?`Улучшить · ${fmt(Math.pow(2,p.level),0)} ⭐`:'Улучшить';
+ $('list-plot').textContent=p?.forSale?'Снять с продажи':'Выставить на продажу';
  $('plot-hint').textContent=p?
   'При выставлении участка на продажу установленные майнеры вернутся в хранилище.':
   'Свободный участок стоит 1 ⭐. Для покупки нужен игровой баланс.';
@@ -513,15 +362,11 @@ $('buy-plot').onclick=async()=>{
  if(!id||owned(id))return;
  if(state.balance<1)return toast('Недостаточно ⭐');
 
- const next=structuredClone(state);
+ const next=JSON.parse(JSON.stringify(state));
  next.plots.push({id,level:1,forSale:false});
 
- try{
-  await cloudPurchase(1,next);
-  toast('Участок куплен!');
- }catch(error){
-  toast(error.message||'Не удалось купить участок');
- }
+ try{await cloudPurchase(1,next);toast('Участок куплен!');}
+ catch(error){toast(error.message||'Не удалось купить участок');}
 };
 
 $('upgrade-plot').onclick=async()=>{
@@ -531,15 +376,11 @@ $('upgrade-plot').onclick=async()=>{
  let cost=Math.pow(2,p.level);
  if(state.balance<cost)return toast('Недостаточно ⭐');
 
- const next=structuredClone(state);
+ const next=JSON.parse(JSON.stringify(state));
  next.plots.find(x=>x.id===p.id).level++;
 
- try{
-  await cloudPurchase(cost,next);
-  toast('Уровень повышен!');
- }catch(error){
-  toast(error.message||'Не удалось улучшить участок');
- }
+ try{await cloudPurchase(cost,next);toast('Уровень повышен!');}
+ catch(error){toast(error.message||'Не удалось улучшить участок');}
 };
 
 $('list-plot').onclick=()=>{
@@ -548,9 +389,7 @@ $('list-plot').onclick=()=>{
 
  if(!p.forSale){
   p.forSale=true;
-  state.miners.forEach(m=>{
-   if(m.plotId===p.id)m.plotId=null;
-  });
+  state.miners.forEach(m=>{if(m.plotId===p.id)m.plotId=null;});
   toast('Участок отмечен как выставленный на продажу.');
  }else{
   p.forSale=false;
@@ -567,7 +406,6 @@ function renderShop(){
  catalog.forEach(m=>{
   let c=document.createElement('article');
   c.className='miner-card';
-
   c.innerHTML=`
    <div class="miner-icon">${m.icon}</div>
    <h3>${m.name}</h3>
@@ -580,24 +418,15 @@ function renderShop(){
   c.querySelector('button').onclick=async()=>{
    if(state.balance<m.price)return toast('Недостаточно ⭐');
 
-   const next=structuredClone(state);
+   const next=JSON.parse(JSON.stringify(state));
    next.miners.push({
-    uid:Date.now()+Math.random(),
-    type:m.id,
-    name:m.name,
-    icon:m.icon,
-    price:m.price,
-    power:m.power,
-    reserve:m.reserve,
-    plotId:null
+    uid:Date.now()+Math.random(),type:m.id,name:m.name,
+    icon:m.icon,price:m.price,power:m.power,
+    reserve:m.reserve,plotId:null
    });
 
-   try{
-    await cloudPurchase(m.price,next);
-    toast('Майнер добавлен в хранилище!');
-   }catch(error){
-    toast(error.message||'Не удалось купить майнера');
-   }
+   try{await cloudPurchase(m.price,next);toast('Майнер добавлен в хранилище!');}
+   catch(error){toast(error.message||'Не удалось купить майнера');}
   };
 
   $('shop-list').appendChild(c);
@@ -612,9 +441,7 @@ function renderInventory(){
  let list=$('inventory-list');
  list.innerHTML='';
 
- let items=state.miners.filter(m=>
-  invTab==='storage'?m.plotId==null:m.plotId!=null
- );
+ let items=state.miners.filter(m=>invTab==='storage'?m.plotId==null:m.plotId!=null);
 
  if(!items.length){
   list.innerHTML='<div class="panel"><p class="muted">Здесь пока пусто. Купи майнера в магазине.</p></div>';
@@ -624,7 +451,6 @@ function renderInventory(){
  items.forEach(m=>{
   let c=document.createElement('article');
   c.className='miner-card';
-
   c.innerHTML=`
    <div class="miner-icon">${m.icon}</div>
    <h3>${m.name}</h3>
@@ -636,18 +462,13 @@ function renderInventory(){
   c.querySelector('button').onclick=()=>{
    if(m.plotId==null){
     let choices=state.plots.filter(p=>
-     !p.forSale&&
-     state.miners.filter(x=>x.plotId===p.id).length<slots(p)
+     !p.forSale&&state.miners.filter(x=>x.plotId===p.id).length<slots(p)
     );
 
-    if(!choices.length){
-     return toast('Нет своего участка со свободным местом. Купи участок или улучши его.');
-    }
+    if(!choices.length)return toast('Нет своего участка со свободным местом. Купи участок или улучши его.');
 
     let promptText='Куда установить майнера? Введи номер своего участка:\n'+
-     choices.map(p=>
-      `#${p.id} (свободно ${slots(p)-state.miners.filter(x=>x.plotId===p.id).length} мест)`
-     ).join('\n');
+     choices.map(p=>`#${p.id} (свободно ${slots(p)-state.miners.filter(x=>x.plotId===p.id).length} мест)`).join('\n');
 
     let raw=window.prompt(promptText,String(choices[0].id));
     if(raw===null)return;
@@ -672,15 +493,11 @@ function renderInventory(){
 }
 
 document.querySelectorAll('[data-inv]').forEach(b=>{
- b.onclick=()=>{
-  invTab=b.dataset.inv;
-  renderInventory();
- };
+ b.onclick=()=>{invTab=b.dataset.inv;renderInventory();};
 });
 
 function tick(){
  syncServer();
-
  let left=Math.max(0,state.nextTick-Date.now());
 
  $('countdown').textContent=
@@ -697,7 +514,6 @@ function renderAll(){
 }
 
 window.addEventListener('resize',resize);
-
 renderAll();
 
 requestAnimationFrame(()=>{
@@ -707,7 +523,6 @@ requestAnimationFrame(()=>{
 
 tick();
 setInterval(tick,1000);
-
 authenticateTelegram();
 
 })();
