@@ -1,3 +1,4 @@
+
 (()=>{
 'use strict';
 
@@ -123,7 +124,7 @@ async function cloudRequest(data){
  }
 
  const response=await fetch(
-  SUPABASE_URL+'/functions/v1/telegram-auth',
+  SUPABASE_URL.replace(/\/+$/,'')+'/functions/v1/telegram-auth',
   {
    method:'POST',
    headers:{
@@ -574,10 +575,10 @@ function renderPlotInfo(){
  $('buy-plot').hidden=!isFree;
  $('buy-plot').disabled=!isFree||state.balance<1;
 
- $('upgrade-plot').hidden=!isMine!globalPlotglobalPlot.level>=20||globalPlot.forSale;
-$('upgrade-plot').textContent=globalPlot&&isMine&&globalPlot.level<20
- ?'Улучшить за '+Math.pow(2,globalPlot.level)+' ⭐'
- :'Улучшить';
+ $('upgrade-plot').hidden=!isMine||!globalPlot||globalPlot.level>=20||globalPlot.forSale;
+ $('upgrade-plot').textContent=globalPlot&&isMine&&globalPlot.level<20
+  ?'Улучшить за '+Math.pow(2,globalPlot.level)+' ⭐'
+  :'Улучшить';
 
  $('list-plot').hidden=!isMine;
  $('list-plot').textContent=isForSale
@@ -671,7 +672,7 @@ $('upgrade-plot').onclick=async()=>{
  const id=Number(state.selectedPlot);
  const plot=globalMap.get(id);
 
- if(!plotString(plot.ownerId)!==String(currentPlayer?.id)){
+ if(!plot||String(plot.ownerId)!==String(currentPlayer?.id)){
   return toast('Это не твой участок');
  }
 
@@ -690,7 +691,7 @@ $('upgrade-plot').onclick=async()=>{
  }
 
  if(!confirm(
-  Улучшить участок до ${plot.level+1} уровня за ${cost} ⭐?
+  `Улучшить участок до ${plot.level+1} уровня за ${cost} ⭐?`
  ))return;
 
  const button=$('upgrade-plot');
@@ -700,7 +701,7 @@ $('upgrade-plot').onclick=async()=>{
   await plotAction('plot_upgrade');
   toast('Участок улучшен!');
  }catch(error){
-  toast(error.message'Ошибка улучшения');
+  toast(error.message||'Ошибка улучшения');
   await syncServer(true);
  }finally{
   button.disabled=false;
