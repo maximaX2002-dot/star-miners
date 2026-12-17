@@ -1,59 +1,194 @@
 (()=>{'use strict';
-const $=id=>document.getElementById(id), MAP=500, catalog=[
+
+const $=id=>document.getElementById(id);
+const MAP=500;
+const STORAGE_KEY='star-miners-clean-v2';
+
+const catalog=[
 {id:'scout',name:'Искатель',icon:'🛰️',price:50,power:10,reserve:55,desc:'Стартовый разведчик'},
 {id:'pulse',name:'Импульсный',icon:'🤖',price:180,power:35,reserve:198,desc:'Стабильная мощность'},
 {id:'crystal',name:'Кристальный',icon:'💎',price:450,power:100,reserve:495,desc:'Энергия кристаллов'},
 {id:'nova',name:'Нова',icon:'🚀',price:1000,power:280,reserve:1100,desc:'Усиленный двигатель'},
-{id:'quantum',name:'Квантовый',icon:'👾',price:2500,power:800,reserve:2750,desc:'Передовая технология'}];
+{id:'quantum',name:'Квантовый',icon:'👾',price:2500,power:800,reserve:2750,desc:'Передовая технология'}
+];
 
-const interval=()=>((1+Math.floor(Math.random()*10))*60000);
-const fresh=()=>({balance:0,pool:0,plots:[],miners:[],selectedPlot:null,nextTick:Date.now()+interval()});
+// Следующая общая минутная отметка
+const nextDistribution=()=>(
+ (Math.floor(Date.now()/60000)+1)*60000
+);
+
+const fresh=()=>({
+ balance:0,
+ pool:0,
+ plots:[],
+ miners:[],
+ selectedPlot:null,
+ nextTick:nextDistribution()
+});
+
 let state;
 
 try{
- state=JSON.parse(localStorage.getItem('star-miners-clean-v2'))||fresh();
+ state=JSON.parse(localStorage.getItem(STORAGE_KEY))||fresh();
 }catch{
  state=fresh();
 }
 
-if(!state||!Array.isArray(state.plots)||!Array.isArray(state.miners))state=fresh();
+function normalizeState(data){
+ if(!data||typeof data!=='object'||Array.isArray(data))return fresh();
 
-state.balance=Number(state.balance)||0;
-state.pool=Number(state.pool)||0;
-state.plots=state.plots.filter(p=>p&&Number.isInteger(p.id)&&p.id>=1&&p.id<=MAP*MAP);
-state.miners=state.miners.filter(m=>m&&typeof m==='object');
-state.selectedPlot=state.plots.some(p=>p.id===state.selectedPlot)?state.selectedPlot:null;
+ const result={
+  balance:Number(data.balance)||0,
+  pool:Number(data.pool)||0,
+  plots:Array.isArray(data.plots)?data.plots:[],
+  miners:Array.isArray(data.miners)?data.miners:[],
+  selectedPlot:data.selectedPlot??null,
+  nextTick:Number(data.nextTick)
+ };
 
-if(!Number.isFinite(state.nextTick)||state.nextTick<Date.now())state.nextTick=Date.now()+interval();
+ result.plots=result.plots.filter(p=>
+  p&&Number.isInteger(p.id)&&p.id>=1&&p.id<=MAP*MAP
+ );
 
-let invTab='storage',toastTimer=0,zoom=1,offsetX=0,offsetY=0,drag=null;
-let canvas=$('map-canvas'),ctx=canvas.getContext('2d');
+ result.miners=result.miners.filter(m=>
+  m&&typeof m==='object'
+ );
+
+ if(!Number.isFinite(result.nextTick)||result.nextTick<Date.now()){
+  result.nextTick=nextDistribution();
+ }
+
+ if(!result.plots.some(p=>p.id===result.selectedPlot)){
+  result.selectedPlot=null;
+ }
+
+ return result;
+}
+
+state=normalizeState(state);
+
+let invTab='storage';
+let toastTimer=0;
+let zoom=1;
+let offsetX=0;
+let offsetY=0;
+let drag=null;
+
+let canvas=$('map-canvas');
+let ctx=canvas.getContext('2d');
+
 let currentPlayer=null;
-
-const save=()=>{
- try{localStorage.setItem('star-miners-clean-v2',JSON.stringify(state))}
- catch(e){console.error('Ошибка сохранения:',e)}
-};
-
-const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
-const owned=id=>state.plots.find(p=>p.id===id);
-const active=()=>state.miners.filter(m=>m.plotId!==null&&m.plotId!==undefined);
-const power=()=>active().reduce((s,m)=>s+Number(m.power||0),0);
-const slots=p=>p.level||1;
+let cloudReady=false;
+let cloudTimer=null;
+let cloudSaving=false;
+let cloudSaveAgain=false;
 
 function toast(s){
  let t=$('toast');
  t.textContent=s;
  t.classList.add('show');
  clearTimeout(toastTimer);
- toastTimer=setTimeout(()=>t.classList.remove('show'),2200);
+ toastTimer=setTimeout(()=>t.classList.remove('show'),2500);
 }
 
-/* АВТОРИЗАЦИЯ TELEGRAM */
+const fmt=(n,d=2)=>Number(n||0).toLocaleString('ru-RU',{
+ minimumFractionDigits:d,
+ maximumFractionDigits:d
+});
+
+const owned=id=>state.plots.find(p=>p.id===id);
+const active=()=>state.miners.filter(m=>m.plotId!==null&&m.plotId!==undefined);
+const power=()=>active().reduce((s,m)=>s+Number(m.power||0),0);
+const slots=p=>p.level||1;
+
+// Локальное сохранение + постановка облачного сохранения в очередь
+function save(){
+ try{
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+ }catch(e){
+  console.error('Ошибка локального сохранения:',e);
+ }
+
+ scheduleCloudSave();
+}
+
+async function cloudRequest(data){
+ const tg=window.Telegram&&window.Telegram.WebApp;
+
+ if(!tg||!tg.initData){
+  throw new Error('Нет данных Telegram');
+ }
+
+ if(typeof SUPABASE_URL==='undefined'||typeof SUPABASE_KEY==='undefined'){
+  throw new Error('Не найдены настройки Supabase');
+ }
+
+ const response=await fetch(
+  SUPABASE_URL+'/functions/v1/telegram-auth',
+  {
+   method:'POST',
+   headers:{
+    'Content-Type':'application/json',
+    'apikey':SUPABASE_KEY
+   },
+   body:JSON.stringify({
+    initData:tg.initData,
+    ...data
+   })
+  }
+ );
+
+ const result=await response.json();
+
+ if(!response.ok||!result.success){
+  throw new Error(result.error||'Ошибка Supabase');
+ }
+
+ return result;
+}
+
+async function cloudSave(){
+ if(!cloudReady||!currentPlayer)return;
+
+ if(cloudSaving){
+  cloudSaveAgain=true;
+  return;
+ }
+
+ cloudSaving=true;
+
+ try{
+  await cloudRequest({
+   action:'save',
+   state:state
+  });
+
+  console.log('STAR MINERS: облачное сохранение выполнено');
+ }catch(error){
+  console.error('Ошибка облачного сохранения:',error);
+ }finally{
+  cloudSaving=false;
+
+  if(cloudSaveAgain){
+   cloudSaveAgain=false;
+   cloudSave();
+  }
+ }
+}
+
+function scheduleCloudSave(){
+ if(!cloudReady)return;
+
+ clearTimeout(cloudTimer);
+
+ cloudTimer=setTimeout(()=>{
+  cloudSave();
+ },800);
+}
+
 async function authenticateTelegram(){
  const tg=window.Telegram&&window.Telegram.WebApp;
 
- // При запуске через обычный браузер игра продолжает работать локально.
  if(!tg)return;
 
  tg.ready();
@@ -64,49 +199,82 @@ async function authenticateTelegram(){
  }
 
  try{
-  if(typeof SUPABASE_URL==='undefined'||typeof SUPABASE_KEY==='undefined'){
-   throw new Error('Не найдены настройки Supabase');
-  }
+  const auth=await cloudRequest({});
 
-  const response=await fetch(SUPABASE_URL+'/functions/v1/telegram-auth',{
-   method:'POST',
-   headers:{
-    'Content-Type':'application/json',
-    'apikey':SUPABASE_KEY
-   },
-   body:JSON.stringify({initData:tg.initData})
-  });
-
-  const result=await response.json();
-
-  if(!response.ok||!result.success){
-   throw new Error(result.error||'Ошибка авторизации');
-  }
-
-  currentPlayer=result.player;
+  currentPlayer=auth.player;
 
   console.log('STAR MINERS: игрок авторизован',currentPlayer);
+
+  const loaded=await cloudRequest({action:'load'});
+
+  if(loaded.state){
+   state=normalizeState(loaded.state);
+
+   try{
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+   }catch(e){
+    console.error(e);
+   }
+
+   console.log('STAR MINERS: данные загружены из облака');
+  }else{
+   // Если облачного сохранения ещё нет,
+   // переносим текущее локальное состояние.
+   state=normalizeState(state);
+  }
+
+  cloudReady=true;
+
+  if(!loaded.state){
+   await cloudSave();
+  }
+
+  renderAll();
+  tick();
+
   toast('Вход через Telegram выполнен!');
 
  }catch(error){
+  cloudReady=false;
+
   console.error('Ошибка авторизации Telegram:',error);
+
   toast('Ошибка входа: '+(error.message||'неизвестная ошибка'));
  }
 }
 
 function go(tab){
- document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+tab));
- document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
- if(tab==='map')requestAnimationFrame(()=>{resize();centerMap()});
+ document.querySelectorAll('.page').forEach(p=>
+  p.classList.toggle('active',p.id==='page-'+tab)
+ );
+
+ document.querySelectorAll('.tab').forEach(b=>
+  b.classList.toggle('active',b.dataset.tab===tab)
+ );
+
+ if(tab==='map'){
+  requestAnimationFrame(()=>{
+   resize();
+   centerMap();
+  });
+ }
+
  if(tab==='shop')renderShop();
  if(tab==='inventory')renderInventory();
 }
 
-document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>go(b.dataset.tab)));
-document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
+document.querySelectorAll('.tab').forEach(b=>
+ b.addEventListener('click',()=>go(b.dataset.tab))
+);
+
+document.querySelectorAll('[data-go]').forEach(b=>
+ b.addEventListener('click',()=>go(b.dataset.go))
+);
 
 function stats(){
- let p=power(),dist=state.pool*.0002;
+ let p=power();
+ let dist=state.pool*.0002;
+
  $('balance').textContent=fmt(state.balance,1);
  $('home-balance').textContent=fmt(state.balance,6);
  $('home-pool').textContent=fmt(state.pool,2)+' ⭐';
@@ -123,40 +291,62 @@ function stats(){
 }
 
 function resize(){
- let r=canvas.getBoundingClientRect(),dpr=Math.max(1,window.devicePixelRatio||1);
+ let r=canvas.getBoundingClientRect();
+ let dpr=Math.max(1,window.devicePixelRatio||1);
+
  canvas.width=Math.round(r.width*dpr);
  canvas.height=Math.round(r.height*dpr);
+
  ctx.setTransform(dpr,0,0,dpr,0,0);
+
  drawMap();
 }
 
-function cellSize(){return 8*zoom}
+function cellSize(){
+ return 8*zoom;
+}
 
 function drawMap(){
  if(!ctx)return;
- let w=canvas.clientWidth,h=canvas.clientHeight;
+
+ let w=canvas.clientWidth;
+ let h=canvas.clientHeight;
+
  if(!w||!h)return;
+
  ctx.clearRect(0,0,w,h);
  ctx.fillStyle='#080f20';
  ctx.fillRect(0,0,w,h);
 
- let s=cellSize(),cols=Math.ceil(w/s)+2,rows=Math.ceil(h/s)+2;
- let startX=Math.floor(-offsetX/s),startY=Math.floor(-offsetY/s);
+ let s=cellSize();
+ let cols=Math.ceil(w/s)+2;
+ let rows=Math.ceil(h/s)+2;
+
+ let startX=Math.floor(-offsetX/s);
+ let startY=Math.floor(-offsetY/s);
 
  ctx.strokeStyle='#1b2942';
  ctx.lineWidth=.7;
 
  for(let ry=0;ry<rows;ry++){
   let y=startY+ry;
+
   if(y<0||y>=MAP)continue;
 
   for(let rx=0;rx<cols;rx++){
    let x=startX+rx;
+
    if(x<0||x>=MAP)continue;
 
-   let px=offsetX+x*s,py=offsetY+y*s,id=y*MAP+x+1,p=owned(id);
+   let px=offsetX+x*s;
+   let py=offsetY+y*s;
+   let id=y*MAP+x+1;
+   let p=owned(id);
 
-   ctx.fillStyle=p?(p.forSale?'#187b50':'#176a9b'):'#26344c';
+   ctx.fillStyle=p?
+    (p.forSale?'#187b50':'#176a9b'):
+    '#26344c';
+
    ctx.fillRect(px+.5,py+.5,Math.max(1,s-1),Math.max(1,s-1));
 
    if(state.selectedPlot===id){
@@ -175,28 +365,42 @@ function drawMap(){
 }
 
 function centerMap(){
- let w=canvas.clientWidth,h=canvas.clientHeight;
+ let w=canvas.clientWidth;
+ let h=canvas.clientHeight;
+
  zoom=1;
+
  offsetX=(w-MAP*cellSize())/2;
  offsetY=(h-MAP*cellSize())/2;
+
  drawMap();
 }
 
 function point(e){
  let r=canvas.getBoundingClientRect();
- return{x:e.clientX-r.left,y:e.clientY-r.top};
+
+ return{
+  x:e.clientX-r.left,
+  y:e.clientY-r.top
+ };
 }
 
 canvas.addEventListener('pointerdown',e=>{
  drag={...point(e),ox:offsetX,oy:offsetY,moved:false};
+
  canvas.setPointerCapture(e.pointerId);
  canvas.classList.add('dragging');
 });
 
 canvas.addEventListener('pointermove',e=>{
  if(!drag)return;
- let q=point(e),dx=q.x-drag.x,dy=q.y-drag.y;
+
+ let q=point(e);
+ let dx=q.x-drag.x;
+ let dy=q.y-drag.y;
+
  if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
+
  if(drag.moved){
   offsetX=drag.ox+dx;
   offsetY=drag.oy+dy;
@@ -206,10 +410,14 @@ canvas.addEventListener('pointermove',e=>{
 
 canvas.addEventListener('pointerup',e=>{
  if(!drag)return;
+
  let q=point(e);
 
  if(!drag.moved){
-  let s=cellSize(),x=Math.floor((q.x-offsetX)/s),y=Math.floor((q.y-offsetY)/s);
+  let s=cellSize();
+  let x=Math.floor((q.x-offsetX)/s);
+  let y=Math.floor((q.y-offsetY)/s);
+
   if(x>=0&&x<MAP&&y>=0&&y<MAP){
    state.selectedPlot=y*MAP+x+1;
    renderPlotInfo();
@@ -228,58 +436,103 @@ canvas.addEventListener('pointercancel',()=>{
 
 canvas.addEventListener('wheel',e=>{
  e.preventDefault();
- let q=point(e),old=cellSize(),factor=e.deltaY<0?1.18:1/1.18;
- let newZoom=Math.max(.35,Math.min(7,zoom*factor)),ns=8*newZoom;
+
+ let q=point(e);
+ let old=cellSize();
+ let factor=e.deltaY<0?1.18:1/1.18;
+
+ let newZoom=Math.max(.35,Math.min(7,zoom*factor));
+ let ns=8*newZoom;
+
  offsetX=q.x-(q.x-offsetX)*ns/old;
  offsetY=q.y-(q.y-offsetY)*ns/old;
+
  zoom=newZoom;
+
  drawMap();
 },{passive:false});
 
-$('zoom-in').onclick=()=>{zoom=Math.min(7,zoom*1.25);drawMap()};
-$('zoom-out').onclick=()=>{zoom=Math.max(.35,zoom/1.25);drawMap()};
+$('zoom-in').onclick=()=>{
+ zoom=Math.min(7,zoom*1.25);
+ drawMap();
+};
+
+$('zoom-out').onclick=()=>{
+ zoom=Math.max(.35,zoom/1.25);
+ drawMap();
+};
+
 $('map-center').onclick=centerMap;
 
 function renderPlotInfo(){
- let id=state.selectedPlot,p=id?owned(id):null;
+ let id=state.selectedPlot;
+ let p=id?owned(id):null;
 
  $('plot-title').textContent=id?'Участок #'+id:'Участок не выбран';
- $('plot-status').textContent=p?(p.forSale?'Твой участок · выставлен на продажу':'Твой участок')+' · уровень '+p.level:'Свободный участок';
+
+ $('plot-status').textContent=p?
+  (p.forSale?'Твой участок · выставлен на продажу':'Твой участок')+
+  ' · уровень '+p.level:
+  'Свободный участок';
+
  $('plot-level').textContent=p?p.level:'—';
 
- let count=p?state.miners.filter(m=>m.plotId===id).length:0;
- $('plot-slots').textContent=p?`${count} / ${slots(p)}`:'—';
+ let count=p?
+  state.miners.filter(m=>m.plotId===id).length:
+  0;
+
+ $('plot-slots').textContent=p?
+  `${count} / ${slots(p)}`:
+  '—';
 
  $('buy-plot').hidden=!!p;
  $('buy-plot').disabled=!!p||state.balance<1;
+
  $('upgrade-plot').hidden=!p||p.level>=20;
  $('list-plot').hidden=!p;
 
- $('upgrade-plot').textContent=p?`Улучшить · ${fmt(Math.pow(2,p.level),0)} ⭐`:'Улучшить';
- $('list-plot').textContent=p?.forSale?'Снять с продажи':'Выставить на продажу';
+ $('upgrade-plot').textContent=p?
+  `Улучшить · ${fmt(Math.pow(2,p.level),0)} ⭐`:
+  'Улучшить';
 
- $('plot-hint').textContent=p?'При выставлении участка на продажу установленные майнеры вернутся в хранилище.':'Свободный участок стоит 1 ⭐. Для покупки нужен игровой баланс.';
+ $('list-plot').textContent=p?.forSale?
+  'Снять с продажи':
+  'Выставить на продажу';
+
+ $('plot-hint').textContent=p?
+  'При выставлении участка на продажу установленные майнеры вернутся в хранилище.':
+  'Свободный участок стоит 1 ⭐. Для покупки нужен игровой баланс.';
 }
 
 $('buy-plot').onclick=()=>{
  let id=state.selectedPlot;
+
  if(!id||owned(id))return;
+
  if(state.balance<1)return toast('Недостаточно ⭐');
 
  state.balance-=1;
  state.pool+=.99;
- state.plots.push({id,level:1,forSale:false});
+
+ state.plots.push({
+  id,
+  level:1,
+  forSale:false
+ });
 
  save();
  renderAll();
+
  toast('Участок куплен!');
 };
 
 $('upgrade-plot').onclick=()=>{
  let p=owned(state.selectedPlot);
+
  if(!p||p.level>=20)return;
 
  let cost=Math.pow(2,p.level);
+
  if(state.balance<cost)return toast('Недостаточно ⭐');
 
  state.balance-=cost;
@@ -288,16 +541,22 @@ $('upgrade-plot').onclick=()=>{
 
  save();
  renderAll();
+
  toast('Уровень повышен!');
 };
 
 $('list-plot').onclick=()=>{
  let p=owned(state.selectedPlot);
+
  if(!p)return;
 
  if(!p.forSale){
   p.forSale=true;
-  state.miners.forEach(m=>{if(m.plotId===p.id)m.plotId=null});
+
+  state.miners.forEach(m=>{
+   if(m.plotId===p.id)m.plotId=null;
+  });
+
   toast('Участок отмечен как выставленный на продажу.');
  }else{
   p.forSale=false;
@@ -343,6 +602,7 @@ function renderShop(){
 
    save();
    renderAll();
+
    toast('Майнер добавлен в хранилище!');
   };
 
@@ -351,12 +611,16 @@ function renderShop(){
 }
 
 function renderInventory(){
- document.querySelectorAll('[data-inv]').forEach(b=>b.classList.toggle('active',b.dataset.inv===invTab));
+ document.querySelectorAll('[data-inv]').forEach(b=>
+  b.classList.toggle('active',b.dataset.inv===invTab)
+ );
 
  let list=$('inventory-list');
  list.innerHTML='';
 
- let items=state.miners.filter(m=>invTab==='storage'?m.plotId==null:m.plotId!=null);
+ let items=state.miners.filter(m=>
+  invTab==='storage'?m.plotId==null:m.plotId!=null
+ );
 
  if(!items.length){
   list.innerHTML='<div class="panel"><p class="muted">Здесь пока пусто. Купи майнера в магазине.</p></div>';
@@ -377,20 +641,31 @@ function renderInventory(){
 
   c.querySelector('button').onclick=()=>{
    if(m.plotId==null){
-    let choices=state.plots.filter(p=>!p.forSale&&state.miners.filter(x=>x.plotId===p.id).length<slots(p));
+    let choices=state.plots.filter(p=>
+     !p.forSale&&
+     state.miners.filter(x=>x.plotId===p.id).length<slots(p)
+    );
 
-    if(!choices.length)return toast('Нет своего участка со свободным местом. Купи участок или улучши его.');
+    if(!choices.length){
+     return toast('Нет своего участка со свободным местом. Купи участок или улучши его.');
+    }
 
     let promptText='Куда установить майнера? Введи номер своего участка:\n'+
-     choices.map(p=>`#${p.id} (свободно ${slots(p)-state.miners.filter(x=>x.plotId===p.id).length} мест)`).join('\n');
+     choices.map(p=>
+      `#${p.id} (свободно ${slots(p)-state.miners.filter(x=>x.plotId===p.id).length} мест)`
+     ).join('\n');
 
     let raw=window.prompt(promptText,String(choices[0].id));
+
     if(raw===null)return;
 
-    let id=Number(raw.replace('#','').trim()),p=choices.find(x=>x.id===id);
+    let id=Number(raw.replace('#','').trim());
+    let p=choices.find(x=>x.id===id);
+
     if(!p)return toast('Укажи номер своего участка из списка.');
 
     m.plotId=id;
+
     toast('Майнер установлен!');
    }else{
     m.plotId=null;
@@ -405,16 +680,20 @@ function renderInventory(){
  });
 }
 
-document.querySelectorAll('[data-inv]').forEach(b=>b.onclick=()=>{
- invTab=b.dataset.inv;
- renderInventory();
+document.querySelectorAll('[data-inv]').forEach(b=>{
+ b.onclick=()=>{
+  invTab=b.dataset.inv;
+  renderInventory();
+ };
 });
 
 function tick(){
  let now=Date.now();
 
  if(now>=state.nextTick){
-  let p=power(),amount=state.pool*.0002,share=p?amount:0;
+  let p=power();
+  let amount=state.pool*.0002;
+  let share=p?amount:0;
 
   state.pool=Math.max(0,state.pool-amount);
   state.balance+=share;
@@ -424,12 +703,16 @@ function tick(){
   });
 
   state.miners=state.miners.filter(m=>m.reserve>0);
-  state.nextTick=now+interval();
+
+  // Следующая общая минутная отметка
+  state.nextTick=nextDistribution();
 
   save();
   renderAll();
 
-  if(share)toast('Распределено: +'+fmt(share,6)+' ⭐');
+  if(share){
+   toast('Распределено: +'+fmt(share,6)+' ⭐');
+  }
  }
 
  let left=Math.max(0,state.nextTick-Date.now());
@@ -450,11 +733,17 @@ function renderAll(){
 window.addEventListener('resize',resize);
 
 renderAll();
-requestAnimationFrame(()=>{resize();centerMap()});
+
+requestAnimationFrame(()=>{
+ resize();
+ centerMap();
+});
+
 tick();
+
 setInterval(tick,1000);
 
-// Вход в Telegram после запуска интерфейса
+// Вход и загрузка облачного состояния
 authenticateTelegram();
 
 })();
