@@ -574,7 +574,10 @@ function renderPlotInfo(){
  $('buy-plot').hidden=!isFree;
  $('buy-plot').disabled=!isFree||state.balance<1;
 
- $('upgrade-plot').hidden=!isMine||globalPlot.level>=20;
+ $('upgrade-plot').hidden=!isMine!globalPlotglobalPlot.level>=20||globalPlot.forSale;
+$('upgrade-plot').textContent=globalPlot&&isMine&&globalPlot.level<20
+ ?'Улучшить за '+Math.pow(2,globalPlot.level)+' ⭐'
+ :'Улучшить';
 
  $('list-plot').hidden=!isMine;
  $('list-plot').textContent=isForSale
@@ -663,9 +666,45 @@ $('list-plot').onclick=async()=>{
  }
 };
 
-// Улучшение пока не подключено к общей таблице
-$('upgrade-plot').onclick=()=>{
- toast('Улучшение общей карты подключим отдельно.');
+// Улучшение участка
+$('upgrade-plot').onclick=async()=>{
+ const id=Number(state.selectedPlot);
+ const plot=globalMap.get(id);
+
+ if(!plotString(plot.ownerId)!==String(currentPlayer?.id)){
+  return toast('Это не твой участок');
+ }
+
+ if(plot.forSale){
+  return toast('Сначала сними участок с продажи');
+ }
+
+ if(plot.level>=20){
+  return toast('Достигнут максимальный уровень');
+ }
+
+ const cost=Math.pow(2,plot.level);
+
+ if(state.balance<cost){
+  return toast('Недостаточно ⭐');
+ }
+
+ if(!confirm(
+  Улучшить участок до ${plot.level+1} уровня за ${cost} ⭐?
+ ))return;
+
+ const button=$('upgrade-plot');
+ button.disabled=true;
+
+ try{
+  await plotAction('plot_upgrade');
+  toast('Участок улучшен!');
+ }catch(error){
+  toast(error.message'Ошибка улучшения');
+  await syncServer(true);
+ }finally{
+  button.disabled=false;
+ }
 };
 
 function renderShop(){
